@@ -1,0 +1,21 @@
+{
+    "accuracy": 95.09,
+    "precision": 94.9,
+    "recall": 94.23,
+    "f1_score": 94.56,
+    "confusion_matrix": [
+        [
+            6666,
+            292
+        ],
+        [
+            333,
+            5437
+        ]
+    ],
+    "test_articles": 12728,
+    "label_order": [
+        "Fake",
+        "Real"
+    ]
+}

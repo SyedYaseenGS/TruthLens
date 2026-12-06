@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="A student project for analysing news credibility with machine learning.">
+  <title>TruthLens | Fake News Detector</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='script.js') }}" defer></script>
+</head>
+<body>
+  <div class="page-glow"></div>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="brand-mark">T</span>
+      <span>Truth<span class="brand-light">Lens</span></span>
+    </a>
+    <span class="top-note"><span class="status-dot"></span> STUDENT AI PROJECT</span>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="eyebrow"><span class="eyebrow-line"></span> THINK BEFORE YOU SHARE</div>
+      <h1>Look beyond the<br><span>headline.</span></h1>
+      <p class="hero-copy">A simple place to examine news text and learn how machine learning can help identify potentially misleading information.</p>
+
+     
+<section class="checker-card" aria-labelledby="checker-title">
+  <div class="card-heading">
+    <div>
+      <div class="card-kicker">NEWS ANALYSER</div>
+      <h2 id="checker-title">Check a news story</h2>
+    </div>
+    <div class="scan-icon" aria-hidden="true">⌕</div>
+  </div>
+
+  <label for="newsText">Paste a headline or news article</label>
+
+  <textarea id="newsText" maxlength="12000"
+    placeholder="Paste the news text here... For a better analysis, include the full article or several sentences."></textarea>
+
+  <div class="input-meta">
+    <span id="charCount">0 / 12,000 characters</span>
+    <button class="clear-btn" id="clearBtn" type="button">Clear text</button>
+  </div>
+
+  <button class="analyse-btn" id="analyseBtn" type="button">
+    <span>Analyse news</span>
+    <span class="arrow">→</span>
+  </button>
+
+  <button class="analyse-btn" id="factCheckBtn" type="button">
+    <span>Verify with Fact Checks</span>
+  </button>
+
+  <p class="privacy-note">
+    <span>ⓘ</span> Demo project. Text is sent to this local app for analysis.
+  </p>
+
+  <!-- AI prediction appears first -->
+  <div class="result-panel" id="resultPanel"
+       role="status" aria-live="polite" hidden></div>
+
+  <!-- Google fact-check appears second -->
+  <div id="factCheckResults" class="result-panel"
+       style="display: none;"></div>
+</section>
+
+
+<section class="dashboard-section">
+  <div class="section-label">MODEL PERFORMANCE</div>
+  <h2>TruthLens in numbers</h2>
+  <p class="dashboard-description">
+    Performance measured using 12,728 held-out news articles.
+  </p>
+
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <span class="metric-icon">🎯</span>
+      <h3 id="accuracyValue">Loading...</h3>
+      <p>Accuracy</p>
+    </div>
+
+    <div class="metric-card">
+      <span class="metric-icon">🔍</span>
+      <h3 id="precisionValue">Loading...</h3>
+      <p>Precision</p>
+    </div>
+
+    <div class="metric-card">
+      <span class="metric-icon">📊</span>
+      <h3 id="recallValue">Loading...</h3>
+      <p>Recall</p>
+    </div>
+
+    <div class="metric-card">
+      <span class="metric-icon">⚖️</span>
+      <h3 id="f1Value">Loading...</h3>
+      <p>F1 Score</p>
+    </div>
+  </div>
+
+  <div class="matrix-card">
+    <h3>Confusion Matrix</h3>
+    <p class="matrix-description">
+      Actual results compared with model predictions.
+    </p>
+
+    <div class="matrix-grid">
+      <div class="matrix-cell matrix-heading">Actual / Predicted</div>
+      <div class="matrix-cell matrix-heading">Fake</div>
+      <div class="matrix-cell matrix-heading">Real</div>
+
+      <div class="matrix-cell matrix-heading">Fake</div>
+      <div class="matrix-cell matrix-correct" id="fakeFake">-</div>
+      <div class="matrix-cell matrix-wrong" id="fakeReal">-</div>
+
+      <div class="matrix-cell matrix-heading">Real</div>
+      <div class="matrix-cell matrix-wrong" id="realFake">-</div>
+      <div class="matrix-cell matrix-correct" id="realReal">-</div>
+    </div>
+
+    <p class="test-count" id="testCount">Loading test results...</p>
+  </div>
+
+  <p class="dashboard-disclaimer">
+    These measurements represent performance on a held-out portion
+    of the WELFake dataset. Real-world performance may differ.
+  </p>
+</section>
+
+    <section class="how-section">
+      <div class="section-label">HOW IT WORKS</div>
+      <h2>More context. Better questions.</h2>
+      <div class="steps-grid">
+        <article class="step-card">
+          <span class="step-number">01</span>
+          <h3>Paste the story</h3>
+          <p>Enter a headline or the text of a news article you want to examine.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">02</span>
+          <h3>Analyse the text</h3>
+          <p>A trained machine-learning model will look for patterns learned from labelled examples.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">03</span>
+          <h3>Review the result</h3>
+          <p>Use the prediction as a signal to investigate further, not as proof of truth or falsehood.</p>
+        </article>
+      </div>
+    </section>
+
+    <aside class="disclaimer">
+      <strong>Important:</strong> A text classifier cannot independently verify an event. Its output can be wrong, especially for breaking news, satire, opinions, and topics unlike its training data. Always check reliable sources.
+    </aside>
+  </main>
+
+  <footer>
+    <span>TruthLens · Fake News Detection Project</span>
+    <span>Built for learning and research</span>
+  </footer>
+</body>
+</html>
