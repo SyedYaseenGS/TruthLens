@@ -40,6 +40,54 @@ function sectionHeading(parent, text) {
     parent.appendChild(makeElement("h3", "", text));
 }
 
+function makeDetails(label, className = "result-details") {
+    const details = makeElement("details", className);
+    const summary = makeElement("summary", "", label);
+    details.appendChild(summary);
+    return details;
+}
+
+function formatPublishedDate(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value).slice(0, 10);
+    return new Intl.DateTimeFormat("en-IN", {
+        day: "numeric",
+        month: "short",
+        year: "numeric"
+    }).format(date);
+}
+
+function publisherKey(item) {
+    const candidate = item.publisher_url || item.publisher || "unknown";
+    try {
+        const url = new URL(candidate.startsWith("http") ? candidate : "https://" + candidate);
+        return url.hostname.toLowerCase().replace(/^www\./, "");
+    } catch (_) {
+        return String(candidate).trim().toLowerCase();
+    }
+}
+
+function selectTopPublisherArticles(results, limit = 3) {
+    const articles = (Array.isArray(results) ? results : [])
+        .filter(item => item && item.is_relevant_match === true)
+        .sort((a, b) => Number(b.relevance_score || 0) - Number(a.relevance_score || 0));
+
+    const selected = [];
+    const usedPublishers = new Set();
+
+    // Prefer one result from each publisher so repeated coverage is not overrepresented.
+    for (const item of articles) {
+        const key = publisherKey(item);
+        if (usedPublishers.has(key)) continue;
+        selected.push(item);
+        usedPublishers.add(key);
+        if (selected.length === limit) return selected;
+    }
+
+    return selected;
+}
+
 function showError(panel, message) {
     if (!panel) return;
     panel.hidden = false;
@@ -233,13 +281,65 @@ function renderGoogleFactChecks(results, warnings = []) {
     return section;
 }
 
+
+function renderPublisherNews(results) {
+    const section = makeElement("section", "publisher-news-results");
+    sectionHeading(section, "Top Publisher News Coverage");
+
+    const articles = selectTopPublisherArticles(results, 3);
+    if (!articles.length) {
+        section.appendChild(makeElement(
+            "p",
+            "",
+            "No strong keyword-matched publisher reports were found. This does not mean the claim is true or false."
+        ));
+        return section;
+    }
+
+    articles.forEach(item => {
+        const card = makeElement("article", "fact-check-card");
+        card.appendChild(makeElement("h4", "", item.title || "News report"));
+
+        const publisher = item.publisher || "News publisher";
+        const date = formatPublishedDate(item.published_at);
+        card.appendChild(makeElement(
+            "p",
+            "source-context",
+            date ? publisher + " · " + date : publisher
+        ));
+
+        if (item.description) {
+            const description = String(item.description).trim();
+            const shortDescription = description.length > 280
+                ? description.slice(0, 277).trimEnd() + "..."
+                : description;
+            card.appendChild(makeElement("p", "", shortDescription));
+        }
+
+        safeExternalLink(card, item.url, "Read original report");
+        section.appendChild(card);
+    });
+
+    section.appendChild(makeElement(
+        "p",
+        "result-disclaimer",
+        "Publisher reports provide supporting context, not automatic proof."
+    ));
+
+    return section;
+}
+
 function displayGoogleSection(section) {
     if (factCheckResults) {
         factCheckResults.innerHTML = "";
         factCheckResults.style.display = "block";
-        factCheckResults.appendChild(section);
+        const details = makeDetails("View published fact-check results");
+        details.appendChild(section);
+        factCheckResults.appendChild(details);
     } else if (resultPanel) {
-        resultPanel.appendChild(section);
+        const details = makeDetails("View published fact-check results");
+        details.appendChild(section);
+        resultPanel.appendChild(details);
     }
 }
 
@@ -293,30 +393,35 @@ function displayVerification(data) {
         "",
         data.summary || "The available evidence does not support a clear conclusion."
     ));
-    finalCard.appendChild(makeElement(
-        "p",
-        "result-disclaimer",
-        "The final verdict is based on the evidence listed below, not on the machine-learning prediction."
-    ));
     resultPanel.appendChild(finalCard);
 
-    resultPanel.appendChild(renderClaimAssessments(data));
-    resultPanel.appendChild(renderEvidenceNotes(data));
+    // Keep the main result compact; detailed claim reasoning is available on demand.
+    const claimDetails = makeDetails("View claim-by-claim assessment and limitations");
+    claimDetails.appendChild(renderClaimAssessments(data));
+    claimDetails.appendChild(renderEvidenceNotes(data));
+    resultPanel.appendChild(claimDetails);
 
+    resultPanel.appendChild(renderPublisherNews(data.news_articles || []));
+
+    const additionalSources = makeDetails("View additional background and structured sources");
     const wikidataSection = renderWikidataResults(data.wikidata_results || []);
-    if (wikidataSection) resultPanel.appendChild(wikidataSection);
+    if (wikidataSection) additionalSources.appendChild(wikidataSection);
 
     const wikipediaSection = renderWikipedia(data.wikipedia_results || []);
-    if (wikipediaSection) resultPanel.appendChild(wikipediaSection);
+    if (wikipediaSection) additionalSources.appendChild(wikipediaSection);
 
     const warnings = Array.isArray(data.warnings) ? data.warnings : [];
     if (warnings.length) {
         const warningSection = makeElement("section", "verification-warnings");
-        sectionHeading(warningSection, "Search Warnings");
+        sectionHeading(warningSection, "Search Notes");
         warnings.forEach(warning => {
-            warningSection.appendChild(makeElement("p", "", "• " + warning));
+            warningSection.appendChild(makeElement("p", "", warning));
         });
-        resultPanel.appendChild(warningSection);
+        additionalSources.appendChild(warningSection);
+    }
+
+    if (additionalSources.children.length > 1) {
+        resultPanel.appendChild(additionalSources);
     }
 
     displayGoogleSection(renderGoogleFactChecks(data.fact_checks || []));
@@ -430,12 +535,18 @@ if (factCheckBtn && newsText && factCheckResults) {
             const data = await postJSON("/api/fact-check", text);
             factCheckResults.innerHTML = "";
 
-            const wikidataSection = renderWikidataResults(data.wikidata_results || []);
-            if (wikidataSection) factCheckResults.appendChild(wikidataSection);
+            factCheckResults.appendChild(renderPublisherNews(data.news_articles || []));
 
-            factCheckResults.appendChild(
+            const extraSources = makeDetails("View additional structured sources");
+            const wikidataSection = renderWikidataResults(data.wikidata_results || []);
+            if (wikidataSection) extraSources.appendChild(wikidataSection);
+            if (extraSources.children.length > 1) factCheckResults.appendChild(extraSources);
+
+            const publishedChecks = makeDetails("View published fact-check results");
+            publishedChecks.appendChild(
                 renderGoogleFactChecks(data.results || [], data.warnings || [])
             );
+            factCheckResults.appendChild(publishedChecks);
         } catch (error) {
             showError(factCheckResults, "Unable to retrieve sources: " + error.message);
         } finally {

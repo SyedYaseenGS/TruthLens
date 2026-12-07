@@ -23,6 +23,8 @@ load_dotenv(BASE_DIR / ".env")
 GOOGLE_FACTCHECK_API_KEY = os.getenv("GOOGLE_FACTCHECK_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+NEWSDATA_API_KEY = os.getenv("NEWSDATA_API_KEY")
+NEWSDATA_URL = "https://newsdata.io/api/2/news"
 
 FACTCHECK_URL = "https://factchecktools.googleapis.com/v1alpha1/claims:search"
 WIKI_SEARCH_URL = "https://en.wikipedia.org/w/rest.php/v1/search/page"
@@ -606,6 +608,126 @@ def search_fact_checks(claims):
     return unique[:25], list(dict.fromkeys(warnings))
 
 
+
+# ============================================================
+# NEWSDATA.IO - PUBLISHER NEWS COVERAGE
+# ============================================================
+
+# NewsData.io Free/Basic plans allow up to five source domains per request.
+# These are search targets, not a guarantee that every publisher has coverage.
+NEWSDATA_PUBLISHERS = [
+    "bbc.com",
+    "aljazeera.com",
+    "indianexpress.com",
+    "reuters.com",
+    "apnews.com",
+]
+
+
+def search_publisher_news(claims):
+    """Find potentially related reporting from selected publishers."""
+    if not NEWSDATA_API_KEY:
+        return [], ["NewsData.io API key is not configured."]
+
+    all_results = []
+    warnings = []
+
+    for item in claims[:5]:
+        claim_text = clean_text(item.get("claim"))
+        query = clean_text(item.get("search_query")) or claim_text
+        query = query[:250]
+
+        if not query:
+            continue
+
+        try:
+            response = requests.get(
+                NEWSDATA_URL,
+                params={
+                    "apikey": NEWSDATA_API_KEY,
+                    "q": query,
+                    "language": "en",
+                    "source_url": ",".join(NEWSDATA_PUBLISHERS),
+                    "size": 10,
+                    "sort": "relevancy",
+                    "remove_duplicate": 1,
+                    "timezone": "Asia/Kolkata",
+                },
+                headers=HEADERS,
+                timeout=25,
+            )
+
+            if response.status_code == 429:
+                warnings.append("NewsData.io rate limit reached; publisher search was paused.")
+                continue
+
+            if response.status_code != 200:
+                warnings.append(f"NewsData.io returned HTTP {response.status_code}.")
+                continue
+
+            payload = response.json()
+            if payload.get("status") != "success":
+                message = clean_text(payload.get("message")) or "The provider returned an API error."
+                warnings.append("NewsData.io: " + message[:220])
+                continue
+
+            for article in payload.get("results", []):
+                source = article.get("source") or {}
+                title = clean_text(article.get("title"))
+                description = clean_text(article.get("meta_description"))
+                content = clean_text(article.get("content"))
+
+                # Free plans may return a paid-plan notice instead of article text.
+                if "ONLY AVAILABLE IN PAID PLANS" in content.upper():
+                    content = ""
+
+                candidate_text = " ".join(part for part in [title, description] if part)
+                score, relevant = relevance_score(claim_text, candidate_text)
+
+                url = clean_text(article.get("url"))
+                if not title or not url or not url.startswith(("https://", "http://")):
+                    continue
+
+                all_results.append({
+                    "claim": claim_text,
+                    "title": title,
+                    "description": description[:1000],
+                    "publisher": clean_text(source.get("name")) or clean_text(source.get("url")) or "News publisher",
+                    "publisher_url": clean_text(source.get("url")),
+                    "url": url,
+                    "published_at": clean_text(article.get("published_at")),
+                    "language": clean_text(article.get("language")),
+                    "country": article.get("country") if isinstance(article.get("country"), list) else [],
+                    "duplicate": bool(article.get("duplicate", False)),
+                    "relevance_score": score,
+                    "is_relevant_match": relevant,
+                    "source_type": "Publisher news report",
+                    "content_available": bool(content),
+                })
+
+        except requests.Timeout:
+            warnings.append("NewsData.io request timed out for one claim.")
+        except requests.RequestException:
+            warnings.append("NewsData.io could not be reached.")
+        except (ValueError, TypeError):
+            warnings.append("NewsData.io returned unreadable data.")
+
+    unique = []
+    seen = set()
+    for article in all_results:
+        key = article["url"].casefold()
+        if key not in seen:
+            seen.add(key)
+            unique.append(article)
+
+    unique.sort(
+        key=lambda article: (article["is_relevant_match"], article["relevance_score"]),
+        reverse=True,
+    )
+    return unique[:30], list(dict.fromkeys(warnings))
+
+
+
 # ============================================================
 # WIKIPEDIA - SECONDARY BACKGROUND ONLY
 # ============================================================
@@ -729,7 +851,7 @@ def search_wikipedia(claims, verified_structured_claims=None):
 # EVIDENCE ASSESSMENT
 # ============================================================
 
-def assess_evidence(news_text, claims, fact_checks, wiki_results, wikidata_results):
+def assess_evidence(news_text, claims, fact_checks, wiki_results, wikidata_results, news_articles):
     # For a single, directly parsed capital claim, the structured P36 check
     # determines the verdict. Gemini cannot override the database comparison.
     if len(claims) == 1 and len(wikidata_results) == 1:
@@ -773,6 +895,10 @@ def assess_evidence(news_text, claims, fact_checks, wiki_results, wikidata_resul
         item for item in fact_checks
         if item.get("is_relevant_match")
     ]
+    relevant_news = [
+        item for item in news_articles
+        if item.get("is_relevant_match")
+    ]
 
     prompt = f"""
 You are TruthLens, an evidence-first fact-checking assistant.
@@ -782,6 +908,9 @@ RULES:
 - Machine-learning predictions are not evidence.
 - A published fact-check is usable only if it addresses the same claim and context.
 - Wikidata capital results are structured database evidence for that exact capital claim.
+- Publisher news reports are supporting context, not automatic proof.
+- Treat articles from the same wire service or syndicated copies as potentially non-independent.
+- Use only the supplied headlines, descriptions, dates and links; do not pretend to have read full articles.
 - Wikipedia is background only, not an independent fact-check.
 - Never infer that a claim is true because no result was found.
 - Never invent facts, sources, dates, quotations or URLs.
@@ -800,6 +929,9 @@ DIRECT STRUCTURED WIKIDATA CHECKS:
 
 RELEVANT PUBLISHED FACT-CHECK REVIEWS:
 {json.dumps(relevant_reviews[:15], ensure_ascii=False, indent=2)}
+
+POTENTIALLY RELEVANT PUBLISHER NEWS REPORTS (HEADLINES/DESCRIPTIONS, NOT FULL ARTICLE TEXT):
+{json.dumps(relevant_news[:20], ensure_ascii=False, indent=2)}
 
 WIKIPEDIA BACKGROUND:
 {json.dumps(wiki_results[:10], ensure_ascii=False, indent=2)}
@@ -900,13 +1032,15 @@ def fact_check():
     claims = extraction["claims"]
     wikidata_results = verify_structured_claims(claims)
     fact_checks, fact_warnings = search_fact_checks(claims)
+    news_articles, news_warnings = search_publisher_news(claims)
 
     return jsonify({
         "status": "success",
         "claims": claims,
         "results": fact_checks,
+        "news_articles": news_articles,
         "wikidata_results": wikidata_results,
-        "warnings": extraction["warnings"] + fact_warnings
+        "warnings": extraction["warnings"] + fact_warnings + news_warnings
     })
 
 
@@ -938,6 +1072,9 @@ def verify():
     # Google results contain only third-party published fact-check reviews.
     fact_checks, fact_warnings = search_fact_checks(claims)
 
+    # Search selected publishers for potentially related news coverage.
+    news_articles, news_warnings = search_publisher_news(claims)
+
     # Do not add unrelated Wikipedia pages for claims already directly checked.
     wiki_results, wiki_warnings = search_wikipedia(
         claims,
@@ -949,7 +1086,8 @@ def verify():
         claims,
         fact_checks,
         wiki_results,
-        wikidata_results
+        wikidata_results,
+        news_articles
     )
 
     warnings = list(dict.fromkeys(
@@ -969,8 +1107,9 @@ def verify():
         "claims": claims,
         "wikidata_results": wikidata_results,
         "fact_checks": fact_checks,
+        "news_articles": news_articles,
         "wikipedia_results": wiki_results,
-        "warnings": warnings
+        "warnings": warnings + news_warnings
     })
 
 
